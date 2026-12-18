@@ -19,7 +19,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,15 +41,13 @@ import com.lindepuu.mibridge.R
 import com.lindepuu.mibridge.manager.BridgeManager
 import com.lindepuu.mibridge.presentation.theme.MiBridgeTheme
 import com.lindepuu.mibridge.service.KeepAliveService
-import kotlinx.coroutines.launch
 
 @Composable
 fun MiBridgeScreen(statusVersion: Long) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
+    val staleHint = stringResource(R.string.hint_switch_watchface)
 
     var snapshot by remember { mutableStateOf(BridgeManager.getSnapshot(context)) }
-    var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(statusVersion) {
@@ -85,28 +82,11 @@ fun MiBridgeScreen(statusVersion: Long) {
 
                 Button(
                     onClick = {
-                        if (!busy) {
-                            coroutineScope.launch {
-                                busy = true
-                                note = "Rebinding + requesting refresh..."
-                                try {
-                                    KeepAliveService.start(context, "manual")
-                                    val refreshed = BridgeManager.requestComplicationRefresh(context)
-                                    note = if (refreshed) {
-                                        "Refresh requested from SysUI"
-                                    } else {
-                                        "Rebind sent (refresh not taken)"
-                                    }
-                                } catch (t: Throwable) {
-                                    note = "Failed: ${t.message}"
-                                } finally {
-                                    snapshot = BridgeManager.getSnapshot(context)
-                                    busy = false
-                                }
-                            }
-                        }
+                        KeepAliveService.start(context, "manual")
+                        note = "Rebind requested"
+                        snapshot = BridgeManager.getSnapshot(context)
                     },
-                    enabled = !busy && snapshot.watchfaceInstalled,
+                    enabled = snapshot.enabled && snapshot.watchfaceInstalled,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -134,6 +114,7 @@ fun MiBridgeScreen(statusVersion: Long) {
                     checked = snapshot.enabled,
                     onCheckedChange = { enabled ->
                         BridgeManager.setBridgeEnabled(context, enabled)
+                        note = null
                         snapshot = BridgeManager.getSnapshot(context)
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -145,6 +126,14 @@ fun MiBridgeScreen(statusVersion: Long) {
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                )
+
+                Text(
+                    text = staleHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
