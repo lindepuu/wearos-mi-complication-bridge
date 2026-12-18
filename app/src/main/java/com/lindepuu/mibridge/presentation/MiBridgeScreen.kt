@@ -112,10 +112,10 @@ private fun StatusLine(snapshot: BridgeManager.BridgeSnapshot) {
     val active = snapshot.enabled && snapshot.bound
     Text(
         text = when {
+            !snapshot.enabled -> "Paused"
             snapshot.bindingInFlight -> "Connecting..."
             active -> "Active"
-            snapshot.enabled -> "Retrying..."
-            else -> "Paused"
+            else -> "Retrying..."
         },
         style = MaterialTheme.typography.labelSmall,
         color = if (active) MaterialTheme.colorScheme.primary

@@ -93,11 +93,11 @@ in `com.xiaomi.miwear.watchface`:
 2. That's it. The service starts, binds, and survives reboots on its own.
 
 If `com.xiaomi.miwear.watchface` was already frozen/killed before the bridge
-was enabled (or died while the bridge was paused), re-enabling the bridge
-restarts and pins the process, but cannot force Wear OS to call
-`onComplicationActivated()`. Switch to another watch face and back once to
-restore the `MiHealthService` subscription — from then on the binding prevents
-the state from recurring.
+was enabled (or exited while the bridge was paused or during an app update),
+re-enabling or updating the bridge restarts and pins the process, but cannot
+force Wear OS to call `onComplicationActivated()`. Switch to another watch face
+and back once to restore the `MiHealthService` subscription — from then on the
+binding prevents the state from recurring.
 
 ## Battery Impact
 

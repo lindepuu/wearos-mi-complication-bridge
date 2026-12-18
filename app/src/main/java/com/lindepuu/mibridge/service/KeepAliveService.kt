@@ -29,27 +29,10 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Foreground service running in its own lightweight `:keepalive` process whose
- * only job is to HOLD a binder connection to Xiaomi's TransmitRXService
- * (`com.xiaomi.miwear.watchface`).
- *
- * Why this works:
- *  - Running in `:keepalive` keeps Compose UI memory out of this process
- *    (~15 MB RSS instead of ~75 MB), drastically reducing LMK kills.
- *  - Our process is foreground (has a notification), so WE are never frozen.
- *  - Android's cached-app freezer will not freeze a process that another,
- *    non-frozen process holds a binding to -> the Xiaomi watch-face process
- *    stays runnable, keeps its MiHealthService subscription, and the ~5s topic
- *    pushes keep refreshing the complications.
- *  - onBindingDied / onServiceDisconnected trigger a re-bind with backoff,
- *    which also re-creates the provider process if it was killed.
- *  - onNullBinding is treated as a HELD connection: TransmitRXService's
- *    onBind() returns null for actions it does not recognize, but the
- *    ServiceConnection stays registered in ActivityManager until we unbind -
- *    and a registered connection keeps the provider out of the freezer.
- *
- * There is deliberately no timer, no polling, and no screen-wake broadcast
- * loop. The binding IS the keep-alive.
+ * Foreground service in `:keepalive` holding a binder connection to Xiaomi's
+ * `TransmitRXService` (`com.xiaomi.miwear.watchface`) so Android's cached-app
+ * freezer cannot freeze it. `onNullBinding` is intentionally held because the
+ * registered `ServiceConnection` still pins the provider in ActivityManager.
  */
 class KeepAliveService : Service() {
 
@@ -123,7 +106,13 @@ class KeepAliveService : Service() {
         Log.i(TAG, "onStartCommand (source=$source)")
 
         if (BridgeManager.isBridgeEnabled(this)) {
-            if (!connected && source == "app_open") {
+            if (!connected && (
+                    source == "app_open" ||
+                    source == "toggle_on" ||
+                    source == Intent.ACTION_BOOT_COMPLETED ||
+                    source == Intent.ACTION_MY_PACKAGE_REPLACED
+                )
+            ) {
                 retryCount = 0
                 scheduleRebind(0, freshUri = true)
             } else {

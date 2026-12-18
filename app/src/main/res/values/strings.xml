@@ -9,5 +9,5 @@
     <string name="notif_channel_desc">Keeps Xiaomi complications updating on WFF watch faces</string>
     <string name="notif_running_title">Mi Complication Bridge</string>
     <string name="notif_running_text">Keeping Xiaomi complications alive</string>
-    <string name="hint_switch_watchface">If data stays stale after re-enabling, switch watch faces and back once.</string>
+    <string name="hint_switch_watchface">If data stays stale after enabling or updating, switch watch faces and back once.</string>
 </resources>
