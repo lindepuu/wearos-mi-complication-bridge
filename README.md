@@ -58,31 +58,24 @@ One foreground service (`KeepAliveService`) holds a persistent `bindService()`
 connection (`BIND_AUTO_CREATE | BIND_IMPORTANT`) to Xiaomi's `TransmitRXService`
 in `com.xiaomi.miwear.watchface`:
 
+- Runs in its own lightweight `:keepalive` process (separate from the Compose UI)
+  to keep background RAM usage low and avoid low-memory kills.
 - Our process is foreground → we are never frozen by Android.
 - Android's cached-app freezer will not freeze a process that another,
   non-frozen process holds a binding to → the Xiaomi watch-face process stays
   runnable, keeps its MiHealthService subscription, and the ~5-second topic
   pushes keep refreshing the complications.
 - If the binding dies (`onBindingDied` / `onServiceDisconnected`), the service
-  re-binds automatically with a backoff (`5s` → `30s` → `5m`). Re-binding also
-  re-creates the Xiaomi process if it was killed.
+  re-binds automatically with a backoff (`5s` → `30s` → `5m`) and a fresh
+  intent URI. Re-binding also re-creates the Xiaomi process if it was killed.
 - If `onNullBinding` fires (Xiaomi's `onBind()` returns null for unrecognized
   actions), the connection is **held**, not dropped — a registered
   ServiceConnection still pins the provider out of the freezer.
-- Every (re)connect and every screen wake (throttled to once a minute)
-  automatically broadcasts `ACTION_REQUEST_UPDATE_ALL` to SysUI
-  (`com.google.wear.services` and `com.google.android.wearable.app`) across all
-  35 Xiaomi complication data sources — the recovery path for a watch that was
-  already in the broken state before the app was installed.
 - All persisted state lives in **device-protected storage** (the service is
   `directBootAware` and starts at `LOCKED_BOOT_COMPLETED`, before the user
   unlocks the watch — credential-encrypted prefs would crash it there).
 - The service restarts at boot (`LOCKED_BOOT_COMPLETED` / `BOOT_COMPLETED`)
   and after app updates (`MY_PACKAGE_REPLACED`).
-
-The **Unfreeze** button forces a clean re-bind (dropping any stale connection
-first) and re-requests a SysUI refresh — but you normally never need it:
-refreshes also happen automatically on every connect and screen wake.
 
 ## Supported Xiaomi Complications (35 Data Sources)
 
@@ -99,13 +92,30 @@ refreshes also happen automatically on every connect and screen wake.
 1. Open the app once on the watch (after install or update).
 2. That's it. The service starts, binds, and survives reboots on its own.
 
-If the watch was already in the broken state (frozen subscription), tap
-**Unfreeze** once — and if values still don't move, re-select your watch face
-one last time. From then on the binding prevents the state from recurring.
+If `com.xiaomi.miwear.watchface` was already frozen/killed before the bridge
+was enabled (or died while the bridge was paused), re-enabling the bridge
+restarts and pins the process, but cannot force Wear OS to call
+`onComplicationActivated()`. Switch to another watch face and back once to
+restore the `MiHealthService` subscription — from then on the binding prevents
+the state from recurring.
+
+## Battery Impact
+
+`Mi Complication Bridge` itself uses negligible battery, **but** keeping
+`com.xiaomi.miwear.watchface` unfrozen allows Xiaomi's own ~5-second
+`MiHealthService` → `MiWatchFace` → `WearServices` push pipeline to remain
+active while the screen is off.
+
+- Expect roughly **~0.3–0.6%/h** extra standby drain (showing up under
+  **System**, not under this app), depending on how many Xiaomi health
+  complications you place on your watch face.
+- If you pause the bridge to save battery and later turn it back on after
+  `com.xiaomi.miwear.watchface` has exited, switch watch faces and back once so
+  `MiHealthService` re-subscribes.
 
 ## Installation (End Users)
 
-Download the latest `.apk` from the [**Releases**](../../releases) page and sideload it onto your watch using either an Android phone or a PC.
+Download the latest `.apk` from the [**Releases**](https://github.com/lindepuu/wearos-mi-complication-bridge/releases) page and sideload it onto your watch using either an Android phone or a PC.
 
 ### Step 1: Enable Wireless Debugging on the Watch
 1. On your watch, open **Settings → System → About → Versions**.

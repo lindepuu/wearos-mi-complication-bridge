@@ -53,19 +53,15 @@ import kotlin.time.Duration.Companion.seconds
  */
 class KeepAliveService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** True between bindService() success and onServiceConnected() / onNullBinding(). */
-    @Volatile
     private var bindingInFlight = false
 
-    @Volatile
     private var connected = false
 
-    @Volatile
     private var retryCount = 0
 
-    @Volatile
     private var destroyed = false
 
     private var connection: ServiceConnection? = null
@@ -76,6 +72,7 @@ class KeepAliveService : Service() {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             Log.i(TAG, "Xiaomi TransmitRXService connected: $name")
             timeoutJob?.cancel()
+            rebindJob?.cancel()
             connected = true
             bindingInFlight = false
             retryCount = 0
@@ -106,6 +103,7 @@ class KeepAliveService : Service() {
             // out of the freezer) as long as we do NOT unbind - so hold it.
             Log.i(TAG, "Null binding from $name (connection held in ActivityManager)")
             timeoutJob?.cancel()
+            rebindJob?.cancel()
             connected = true
             bindingInFlight = false
             retryCount = 0
@@ -125,13 +123,12 @@ class KeepAliveService : Service() {
         Log.i(TAG, "onStartCommand (source=$source)")
 
         if (BridgeManager.isBridgeEnabled(this)) {
-            // A manual tap forces a clean re-bind even if we think we are
-            // already connected (stale state recovery).
-            if (source == "manual") {
-                dropConnection()
+            if (!connected && source == "app_open") {
                 retryCount = 0
+                scheduleRebind(0, freshUri = true)
+            } else {
+                scheduleRebind(0)
             }
-            scheduleRebind(0, freshUri = (source == "manual"))
         } else {
             Log.i(TAG, "Bridge disabled by user; stopping self")
             stopSelf()
@@ -281,16 +278,16 @@ class KeepAliveService : Service() {
         else -> 5 * 60_000L
     }
 
-    /** If neither onServiceConnected nor onNullBinding arrives within 30s after
+    /** If neither onServiceConnected nor onNullBinding arrives within 60s after
      *  bindService(), assume the request stalled and retry with backoff + fresh URI. */
     private fun scheduleConnectionTimeout() {
         timeoutJob?.cancel()
         timeoutJob = serviceScope.launch {
-            delay(30.seconds)
+            delay(60.seconds)
             if (destroyed) return@launch
             if (bindingInFlight && !connected) {
                 Log.w(TAG, "Connection timeout; rebinding with backoff")
-                dropConnection()
+                bindingInFlight = false
                 retryCount++
                 recordState(connected = false, binding = false, error = "Connection timeout; retrying")
                 scheduleRebind(backoffMs(), freshUri = true)

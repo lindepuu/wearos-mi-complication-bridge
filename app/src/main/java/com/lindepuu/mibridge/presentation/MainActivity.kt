@@ -46,6 +46,9 @@ class MainActivity : ComponentActivity() {
             IntentFilter(BridgeManager.ACTION_STATUS_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        if (BridgeManager.isBridgeEnabled(this) && !BridgeManager.getSnapshot(this).bound) {
+            KeepAliveService.start(this, "app_open")
+        }
         BridgeManager.notifyStatusChanged()
     }
 

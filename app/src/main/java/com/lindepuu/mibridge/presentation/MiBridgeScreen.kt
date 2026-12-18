@@ -30,8 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -40,7 +38,6 @@ import androidx.wear.compose.material3.Text
 import com.lindepuu.mibridge.R
 import com.lindepuu.mibridge.manager.BridgeManager
 import com.lindepuu.mibridge.presentation.theme.MiBridgeTheme
-import com.lindepuu.mibridge.service.KeepAliveService
 
 @Composable
 fun MiBridgeScreen(statusVersion: Long) {
@@ -48,7 +45,6 @@ fun MiBridgeScreen(statusVersion: Long) {
     val staleHint = stringResource(R.string.hint_switch_watchface)
 
     var snapshot by remember { mutableStateOf(BridgeManager.getSnapshot(context)) }
-    var note by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(statusVersion) {
         snapshot = BridgeManager.getSnapshot(context)
@@ -75,46 +71,15 @@ fun MiBridgeScreen(statusVersion: Long) {
 
                 StatusCard(
                     subtitle = buildSubtitle(snapshot),
-                    note = note ?: snapshot.lastError,
+                    note = snapshot.lastError,
                     isOk = snapshot.enabled && snapshot.bound,
                     modifier = Modifier.fillMaxWidth()
                 )
-
-                Button(
-                    onClick = {
-                        KeepAliveService.start(context, "manual")
-                        note = "Rebind requested"
-                        snapshot = BridgeManager.getSnapshot(context)
-                    },
-                    enabled = snapshot.enabled && snapshot.watchfaceInstalled,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_refresh),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.btn_unfreeze_now),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
 
                 SwitchButton(
                     checked = snapshot.enabled,
                     onCheckedChange = { enabled ->
                         BridgeManager.setBridgeEnabled(context, enabled)
-                        note = null
                         snapshot = BridgeManager.getSnapshot(context)
                     },
                     modifier = Modifier.fillMaxWidth(),
