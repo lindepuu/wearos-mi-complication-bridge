@@ -44,6 +44,5 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.coroutines.android)
     implementation(libs.complications.data.source)
-    implementation(libs.play.services.wearable)
     debugImplementation(libs.ui.tooling)
 }
