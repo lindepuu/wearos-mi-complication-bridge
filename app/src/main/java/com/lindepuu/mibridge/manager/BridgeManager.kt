@@ -6,22 +6,23 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import androidx.core.util.AtomicFile
 import com.lindepuu.mibridge.service.KeepAliveService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
-import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.util.Properties
 
 /**
  * Small coordinator: user toggle and multi-process-safe status snapshot.
  *
- * State is stored in an atomic properties file under device-protected storage
- * (instead of SharedPreferences, which caches per-process) so the UI process
- * and the lightweight `:keepalive` process always see fresh values—including
- * during Direct Boot (`LOCKED_BOOT_COMPLETED`).
+ * User config (`bridge_config.properties`) and live service status
+ * (`bridge_status.properties`) live in separate `AtomicFile`-backed files under
+ * device-protected storage so the UI process and the `:keepalive` process never
+ * overwrite each other's state—including during Direct Boot (`LOCKED_BOOT_COMPLETED`).
  */
 object BridgeManager {
 
@@ -36,7 +37,9 @@ object BridgeManager {
     private const val KEEPALIVE_PROCESS_SUFFIX = ":keepalive"
 
     private const val LEGACY_PREFS_NAME = "mi_bridge_prefs"
-    private const val STATE_FILE_NAME = "bridge_state.properties"
+    private const val LEGACY_STATE_FILE_NAME = "bridge_state.properties"
+    private const val CONFIG_FILE_NAME = "bridge_config.properties"
+    private const val STATUS_FILE_NAME = "bridge_status.properties"
 
     private const val KEY_ENABLED = "bridge_enabled"
     private const val KEY_SERVICE_RUNNING = "service_running"
@@ -62,49 +65,67 @@ object BridgeManager {
 
     // ---------------------------------------------------------------- storage
 
-    private fun stateFile(context: Context): File {
+    private fun storageFile(context: Context, name: String): File {
         val storageContext = context.applicationContext.createDeviceProtectedStorageContext()
-        return File(storageContext.filesDir, STATE_FILE_NAME)
+        return File(storageContext.filesDir, name)
     }
 
-    private fun loadProperties(context: Context): Properties = synchronized(fileLock) {
+    private fun readAtomicProperties(file: File): Properties? {
         val props = Properties()
-        val file = stateFile(context)
-        if (file.exists()) {
-            try {
-                FileInputStream(file).use { props.load(it) }
-            } catch (t: Throwable) {
-                Log.w(TAG, "Failed reading state file: ${t.message}")
+        return try {
+            AtomicFile(file).openRead().use { props.load(it) }
+            props
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed reading ${file.name}: ${t.message}")
+            null
+        }
+    }
+
+    private fun writeAtomicProperties(file: File, props: Properties) {
+        val atomic = AtomicFile(file)
+        var fos: FileOutputStream? = null
+        try {
+            fos = atomic.startWrite()
+            props.store(fos, null)
+            atomic.finishWrite(fos)
+        } catch (t: Throwable) {
+            if (fos != null) atomic.failWrite(fos)
+            Log.w(TAG, "Failed writing ${file.name}: ${t.message}")
+        }
+    }
+
+    private fun loadConfigProperties(context: Context): Properties = synchronized(fileLock) {
+        readAtomicProperties(storageFile(context, CONFIG_FILE_NAME))?.let { return@synchronized it }
+
+        // One-time migration from combined bridge_state.properties or legacy SharedPreferences.
+        val props = Properties()
+        val legacyState = readAtomicProperties(storageFile(context, LEGACY_STATE_FILE_NAME))
+        val legacyEnabled = legacyState?.getProperty(KEY_ENABLED)
+        if (legacyEnabled != null) {
+            props.setProperty(KEY_ENABLED, legacyEnabled)
+            return@synchronized props
+        }
+        try {
+            val storageContext = context.applicationContext.createDeviceProtectedStorageContext()
+            val legacy = storageContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            if (legacy.contains(KEY_ENABLED)) {
+                props.setProperty(KEY_ENABLED, legacy.getBoolean(KEY_ENABLED, true).toString())
             }
-        } else {
-            // One-time migration from legacy SharedPreferences toggle if present.
-            try {
-                val storageContext = context.applicationContext.createDeviceProtectedStorageContext()
-                val legacy = storageContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
-                if (legacy.contains(KEY_ENABLED)) {
-                    props.setProperty(KEY_ENABLED, legacy.getBoolean(KEY_ENABLED, true).toString())
-                }
-            } catch (_: Throwable) {
-            }
+        } catch (_: Throwable) {
         }
         props
     }
 
-    private fun updateProperties(context: Context, mutate: (Properties) -> Unit) = synchronized(fileLock) {
-        val props = loadProperties(context)
+    private fun loadStatusProperties(context: Context): Properties = synchronized(fileLock) {
+        readAtomicProperties(storageFile(context, STATUS_FILE_NAME)) ?: Properties()
+    }
+
+    private fun updateStatusProperties(context: Context, mutate: (Properties) -> Unit) = synchronized(fileLock) {
+        val props = loadStatusProperties(context)
         mutate(props)
-        val file = stateFile(context)
-        val tmp = File(file.parentFile, "$STATE_FILE_NAME.tmp")
-        try {
-            FileOutputStream(tmp).use { props.store(it, null) }
-            if (!tmp.renameTo(file)) {
-                FileOutputStream(file).use { props.store(it, null) }
-                tmp.delete()
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Failed writing state file: ${t.message}")
-            tmp.delete()
-        }
+        writeAtomicProperties(storageFile(context, STATUS_FILE_NAME), props)
     }
 
     fun recordServiceState(
@@ -114,7 +135,7 @@ object BridgeManager {
         binding: Boolean,
         error: String?
     ) {
-        updateProperties(context) { props ->
+        updateStatusProperties(context) { props ->
             props.setProperty(KEY_SERVICE_RUNNING, running.toString())
             props.setProperty(KEY_BOUND, connected.toString())
             props.setProperty(KEY_BINDING, binding.toString())
@@ -131,12 +152,16 @@ object BridgeManager {
     // ---------------------------------------------------------------- toggle
 
     fun isBridgeEnabled(context: Context): Boolean =
-        loadProperties(context).getProperty(KEY_ENABLED)?.toBooleanStrictOrNull() ?: true
+        loadConfigProperties(context).getProperty(KEY_ENABLED)?.toBooleanStrictOrNull() ?: true
 
     fun setBridgeEnabled(context: Context, enabled: Boolean) {
-        updateProperties(context) { props ->
-            props.setProperty(KEY_ENABLED, enabled.toString())
-            if (!enabled) {
+        synchronized(fileLock) {
+            val config = loadConfigProperties(context)
+            config.setProperty(KEY_ENABLED, enabled.toString())
+            writeAtomicProperties(storageFile(context, CONFIG_FILE_NAME), config)
+        }
+        if (!enabled) {
+            updateStatusProperties(context) { props ->
                 props.setProperty(KEY_SERVICE_RUNNING, "false")
                 props.setProperty(KEY_BOUND, "false")
                 props.setProperty(KEY_BINDING, "false")
@@ -186,20 +211,20 @@ object BridgeManager {
     )
 
     fun getSnapshot(context: Context): BridgeSnapshot {
-        val props = loadProperties(context)
-        val persistedRunning = props.getProperty(KEY_SERVICE_RUNNING)?.toBooleanStrictOrNull() ?: false
+        val enabled = isBridgeEnabled(context)
+        val status = loadStatusProperties(context)
+        val persistedRunning = status.getProperty(KEY_SERVICE_RUNNING)?.toBooleanStrictOrNull() ?: false
         val running = persistedRunning && isKeepAliveProcessRunning(context)
-        val enabled = props.getProperty(KEY_ENABLED)?.toBooleanStrictOrNull() ?: true
-        val persistedBound = props.getProperty(KEY_BOUND)?.toBooleanStrictOrNull() ?: false
-        val persistedBinding = props.getProperty(KEY_BINDING)?.toBooleanStrictOrNull() ?: false
+        val persistedBound = status.getProperty(KEY_BOUND)?.toBooleanStrictOrNull() ?: false
+        val persistedBinding = status.getProperty(KEY_BINDING)?.toBooleanStrictOrNull() ?: false
         return BridgeSnapshot(
             watchfaceInstalled = isPackageInstalled(context, WATCHFACE_PACKAGE),
             serviceRunning = running,
             bound = running && persistedBound,
             bindingInFlight = running && persistedBinding,
             enabled = enabled,
-            lastEventAtMs = props.getProperty(KEY_LAST_EVENT_MS)?.toLongOrNull() ?: 0L,
-            lastError = props.getProperty(KEY_LAST_ERROR)
+            lastEventAtMs = status.getProperty(KEY_LAST_EVENT_MS)?.toLongOrNull() ?: 0L,
+            lastError = status.getProperty(KEY_LAST_ERROR)
         )
     }
 }
