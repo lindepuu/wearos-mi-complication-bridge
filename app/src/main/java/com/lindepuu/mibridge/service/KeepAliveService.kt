@@ -132,6 +132,7 @@ class KeepAliveService : Service() {
         } else {
             Log.i(TAG, "Bridge disabled by user; stopping self")
             stopSelf()
+            return START_NOT_STICKY
         }
         // If the system kills us, we want to be restarted - the binding dies
         // with us, so this service must come back.

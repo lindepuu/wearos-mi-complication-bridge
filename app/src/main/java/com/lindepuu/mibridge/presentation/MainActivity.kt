@@ -26,12 +26,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // One-time setup: opening the app once after install starts the
-        // keep-alive. Everything after this is automatic (boot, rebinds).
-        if (BridgeManager.isBridgeEnabled(this)) {
-            KeepAliveService.start(this, "app_open")
-        }
-
         setContent {
             val statusVersion by BridgeManager.statusVersion.collectAsState()
             MiBridgeScreen(statusVersion = statusVersion)
@@ -46,6 +40,7 @@ class MainActivity : ComponentActivity() {
             IntentFilter(BridgeManager.ACTION_STATUS_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        // Start or recover keep-alive when opening the app if it isn't already bound.
         if (BridgeManager.isBridgeEnabled(this) && !BridgeManager.getSnapshot(this).bound) {
             KeepAliveService.start(this, "app_open")
         }
