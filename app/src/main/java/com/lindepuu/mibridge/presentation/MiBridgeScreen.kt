@@ -57,22 +57,30 @@ fun MiBridgeScreen(statusVersion: Long) {
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 14.dp, vertical = 20.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 26.dp, bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = stringResource(R.string.header_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center
+                    style = MaterialTheme.typography.titleSmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp)
                 )
 
-                StatusLine(snapshot = snapshot)
+                val isOk = snapshot.enabled && snapshot.bound
+                val statusTitle = when {
+                    !snapshot.enabled -> stringResource(R.string.status_paused)
+                    snapshot.bindingInFlight -> stringResource(R.string.status_connecting)
+                    isOk -> stringResource(R.string.status_active)
+                    else -> stringResource(R.string.status_retrying)
+                }
 
                 StatusCard(
+                    title = statusTitle,
                     subtitle = buildSubtitle(snapshot),
                     note = snapshot.lastError,
-                    isOk = snapshot.enabled && snapshot.bound,
+                    isOk = isOk,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -108,24 +116,8 @@ fun MiBridgeScreen(statusVersion: Long) {
 }
 
 @Composable
-private fun StatusLine(snapshot: BridgeManager.BridgeSnapshot) {
-    val active = snapshot.enabled && snapshot.bound
-    Text(
-        text = when {
-            !snapshot.enabled -> "Paused"
-            snapshot.bindingInFlight -> "Connecting..."
-            active -> "Active"
-            else -> "Retrying..."
-        },
-        style = MaterialTheme.typography.labelSmall,
-        color = if (active) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.tertiary,
-        textAlign = TextAlign.Center
-    )
-}
-
-@Composable
 private fun StatusCard(
+    title: String,
     subtitle: String,
     note: String?,
     isOk: Boolean,
@@ -153,8 +145,7 @@ private fun StatusCard(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = if (isOk) stringResource(R.string.status_active)
-                else stringResource(R.string.status_inactive),
+                text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isOk) MaterialTheme.colorScheme.onSurface
