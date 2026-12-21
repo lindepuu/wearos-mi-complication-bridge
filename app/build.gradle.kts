@@ -13,8 +13,8 @@ android {
         applicationId = "com.lindepuu.mibridge"
         minSdk = 30
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.10"
+        versionCode = 3
+        versionName = "1.11"
     }
 
     buildTypes {
